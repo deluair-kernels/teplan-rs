@@ -1,68 +1,320 @@
 {
+  "recorded_utc": "2026-12-31T06:09:22.518879+00:00",
   "host": [
     "Darwin",
     "27.3.0",
     "arm64",
     "Apple M5 Max"
   ],
+  "logical_cpus": 18,
   "rustc": "rustc 1.98.1 (48a229cea 2026-09-01)",
+  "rustflags": "-C target-cpu=native",
   "clang": "Apple clang version 21.0.0 (clang-2100.3.34.2)",
+  "cflags": "-O3 -mcpu=native -ffp-contract=off -pthread",
   "python": "3.12.14",
   "numpy": "2.6.0",
   "scipy": "1.18.1",
+  "Rscript": null,
+  "physical_memory_bytes": 38654705664,
+  "parallel_workers": 6,
   "case9_two_stage_objective": 862.2499999999998,
+  "case300": {
+    "outages": 322,
+    "lines": 411,
+    "max_abs_direct_mw": 5.67297320230864e-11,
+    "rust_numpy_sha256": "b0e0f85ba4eb00cfb513365dc8ce1ec72536395093e0f192e45896d690a6037f"
+  },
   "input_sha256": {
     "case9": "ee50fc7bf9f6019c0f3a3bc94d20978cc667b08f695dc725d00dbd998b358623",
-    "case300": "69a90280e999ef533d94656e0fbc08311f1347c962dd2753ff2005ff5e3f9ac5"
+    "case300": "69a90280e999ef533d94656e0fbc08311f1347c962dd2753ff2005ff5e3f9ac5",
+    "ercot_hourly_2025.csv": "7ff15391e0ea0ff50f24298d3a98f6972095cd49f5e2ae492b4737e8905de84b",
+    "pjm_hourly_2025.csv": "3371983e72c79b7cb89eba35afe283fd5b2a920195d5895cc5626bee0bb9aa17",
+    "eia930_net_2025.csv": "24b91873192fbb4ab3972b717c7eaad285c441324ef66c4c46977a842c6cb831",
+    "replay.bin": "7a1d0d577feaf7c42d0a9a43fdf7d79398750c3e49f4676b8f4ba63cc9055f22"
   },
-  "kernel": "case300 fixed-injection outage flows",
-  "lines": 411,
-  "outages": 322,
+  "profiles": {
+    "ERCOT": {
+      "demand_mwh": 487957087.0,
+      "vre_mwh": 182609250.0,
+      "peak_demand_mw": 83597.0,
+      "peak_demand_lst": "2025-08-18 16:00",
+      "peak_net_lst": "2025-02-20 07:00",
+      "net_mwh": 305347837.0,
+      "peak_net_mw": 69167.0,
+      "peak_hour_idx": 1207,
+      "case9_production": 1390622.5679587089,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 4
+    },
+    "PJM": {
+      "demand_mwh": 843194057.0,
+      "vre_mwh": 56796731.0,
+      "peak_demand_mw": 160560.0,
+      "peak_demand_lst": "2025-06-23 16:00",
+      "peak_net_lst": "2025-06-24 18:00",
+      "net_mwh": 786397326.0,
+      "peak_net_mw": 150466.0,
+      "peak_hour_idx": 4194,
+      "case9_production": 1646699.8557481426,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 4
+    },
+    "AVA": {
+      "net_mwh": 12294692.0,
+      "peak_net_mw": 2509.0,
+      "peak_hour_idx": 1016,
+      "case9_production": 1543583.3244320448,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 4
+    },
+    "AZPS": {
+      "net_mwh": 31935379.0,
+      "peak_net_mw": 9921.0,
+      "peak_hour_idx": 1047,
+      "case9_production": 1013983.8397338976,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 2
+    },
+    "BPAT": {
+      "net_mwh": 54145518.0,
+      "peak_net_mw": 11462.0,
+      "peak_hour_idx": 1015,
+      "case9_production": 1488042.3423486305,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 4
+    },
+    "IPCO": {
+      "net_mwh": 15363450.0,
+      "peak_net_mw": 3573.0,
+      "peak_hour_idx": 4338,
+      "case9_production": 1354469.327455919,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 4
+    },
+    "ISNE": {
+      "net_mwh": 109169298.0,
+      "peak_net_mw": 25087.0,
+      "peak_hour_idx": 4193,
+      "case9_production": 1370771.8999083193,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 2
+    },
+    "MISO": {
+      "net_mwh": 535130621.0,
+      "peak_net_mw": 107312.0,
+      "peak_hour_idx": 5011,
+      "case9_production": 1571205.724811764,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 4
+    },
+    "PACW": {
+      "net_mwh": 17428772.0,
+      "peak_net_mw": 4169.0,
+      "peak_hour_idx": 1015,
+      "case9_production": 1316886.7116814586,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 2
+    },
+    "PSCO": {
+      "net_mwh": 24265499.0,
+      "peak_net_mw": 6815.0,
+      "peak_hour_idx": 5489,
+      "case9_production": 1121598.462215701,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 4
+    },
+    "PSEI": {
+      "net_mwh": 23586082.0,
+      "peak_net_mw": 4929.0,
+      "peak_hour_idx": 1015,
+      "case9_production": 1507336.2124163113,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 4
+    },
+    "SOCO": {
+      "net_mwh": 229778847.0,
+      "peak_net_mw": 45898.0,
+      "peak_hour_idx": 511,
+      "case9_production": 1577154.7507516665,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 4
+    },
+    "TEPC": {
+      "net_mwh": 12509499.0,
+      "peak_net_mw": 3240.0,
+      "peak_hour_idx": 5250,
+      "case9_production": 1216210.2916666667,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 4
+    },
+    "TVA": {
+      "net_mwh": 168691276.0,
+      "peak_net_mw": 35014.0,
+      "peak_hour_idx": 510,
+      "case9_production": 1517623.43822471,
+      "certified_without_lp": 208,
+      "certified_by_scaling": 207,
+      "security_cuts": 4
+    }
+  },
+  "kernel": "case9 peak post-outage branch loading (per unit of rating)",
+  "authority_hours": 122640,
+  "lines": 9,
+  "outage_ids": [
+    1,
+    2,
+    4,
+    5,
+    7,
+    8
+  ],
+  "outage_hours": 735840,
+  "branch_evaluations": 5886720,
+  "overloaded_outage_hours": 202668,
+  "peak_loading_pu": 1.8000000000000027,
   "warmup_batches": 3,
-  "calls_per_batch": 256,
-  "seconds_per_call": {
-    "kernel": [
-      1.69991875e-05,
-      1.714697265625e-05,
-      1.7109703125e-05,
-      1.71170234375e-05,
-      1.702523046875e-05,
-      1.705436328125e-05,
-      1.71513671875e-05,
-      1.704736328125e-05,
-      1.708821875e-05
+  "calls_per_batch": 8,
+  "ms_per_call": {
+    "rust_serial": [
+      0.899260375,
+      0.9005572500000001,
+      0.891979125,
+      0.885661375,
+      0.8910677499999999,
+      0.905848875,
+      0.88511975,
+      0.894989625,
+      0.89949475
     ],
-    "reference": [
-      1.7304687389696483e-05,
-      1.735156274662586e-05,
-      1.716015640340629e-05,
-      1.7195312466355972e-05,
-      1.721093758533243e-05,
-      1.722656270430889e-05,
-      1.7195312921103323e-05,
-      1.7179687802126864e-05,
-      1.7191406186611857e-05
+    "rust": [
+      0.25638537499999997,
+      0.256479125,
+      0.25619787499999996,
+      0.259599,
+      0.257895875,
+      0.257223875,
+      0.242786375,
+      0.23481775,
+      0.232328125
+    ],
+    "clang_serial": [
+      0.9653749875724316,
+      0.9546249930281192,
+      0.9502500033704564,
+      0.9537500009173527,
+      0.9509999945294112,
+      0.9505000052740797,
+      0.9466249903198332,
+      0.9441250003874302,
+      0.9468750067753717
+    ],
+    "clang": [
+      0.2732499997364357,
+      0.27150000096298754,
+      0.2748749975580722,
+      0.2721250057220459,
+      0.265499998931773,
+      0.26449999131727964,
+      0.26700001035351306,
+      0.2646249922690913,
+      0.2643750049173832
+    ],
+    "numpy_serial": [
+      4.161359375,
+      4.148114625,
+      4.149349,
+      4.01624475,
+      3.946276,
+      3.9234375,
+      3.932359375,
+      3.920901125,
+      3.936546875
     ],
     "numpy": [
-      4.958528515625e-05,
-      4.925e-05,
-      4.989501953125e-05,
-      5.041178515625e-05,
-      5.026432421875e-05,
-      4.985660546875e-05,
-      4.9243328125e-05,
-      5.052620703125e-05,
-      5.0357421875e-05
+      1.17111975,
+      1.144901,
+      1.166270875,
+      1.154791625,
+      1.155479125,
+      1.135974,
+      1.171604125,
+      1.18390625,
+      1.184875
     ]
   },
-  "median_us": {
-    "kernel": 17.08821875,
-    "reference": 17.195312921103323,
-    "numpy": 49.89501953125
+  "median_ms": {
+    "rust_serial": 0.894989625,
+    "rust": 0.25638537499999997,
+    "clang_serial": 0.9505000052740797,
+    "clang": 0.26700001035351306,
+    "numpy_serial": 3.946276,
+    "numpy": 1.166270875
   },
   "rust_speedup": {
-    "numpy": 2.9198490645053337,
-    "reference": 1.0062671348412673
+    "rust_serial": 1.0,
+    "rust": 1.0,
+    "clang_serial": 1.0620234902433419,
+    "clang": 1.04140109533749,
+    "numpy_serial": 4.409298040745444,
+    "numpy": 4.548897826172808
   },
-  "shared_f64le_sha256": "b0e0f85ba4eb00cfb513365dc8ce1ec72536395093e0f192e45896d690a6037f"
+  "vs_parallel_rust": {
+    "rust_serial": 3.490798275837692,
+    "rust": 1.0,
+    "clang_serial": 3.707309768640586,
+    "clang": 1.04140109533749,
+    "numpy_serial": 15.391969998288712,
+    "numpy": 4.548897826172808
+  },
+  "parity": {
+    "rust_serial": {
+      "sha256": "bc6fd041471d12dfc029783b3251688eb4bffad9b1bdfdd61329e7660ff0a30d",
+      "max_abs_vs_rust": 0.0,
+      "max_abs_vs_direct": 2.6645352591003757e-15,
+      "sum": 626902.0912922624
+    },
+    "rust": {
+      "sha256": "bc6fd041471d12dfc029783b3251688eb4bffad9b1bdfdd61329e7660ff0a30d",
+      "max_abs_vs_rust": 0.0,
+      "max_abs_vs_direct": 2.6645352591003757e-15,
+      "sum": 626902.0912922624
+    },
+    "clang_serial": {
+      "sha256": "bc6fd041471d12dfc029783b3251688eb4bffad9b1bdfdd61329e7660ff0a30d",
+      "max_abs_vs_rust": 0.0,
+      "max_abs_vs_direct": 2.6645352591003757e-15,
+      "sum": 626902.0912922624
+    },
+    "clang": {
+      "sha256": "bc6fd041471d12dfc029783b3251688eb4bffad9b1bdfdd61329e7660ff0a30d",
+      "max_abs_vs_rust": 0.0,
+      "max_abs_vs_direct": 2.6645352591003757e-15,
+      "sum": 626902.0912922624
+    },
+    "numpy_serial": {
+      "sha256": "bc6fd041471d12dfc029783b3251688eb4bffad9b1bdfdd61329e7660ff0a30d",
+      "max_abs_vs_rust": 0.0,
+      "max_abs_vs_direct": 2.6645352591003757e-15,
+      "sum": 626902.0912922624
+    },
+    "numpy": {
+      "sha256": "bc6fd041471d12dfc029783b3251688eb4bffad9b1bdfdd61329e7660ff0a30d",
+      "max_abs_vs_rust": 0.0,
+      "max_abs_vs_direct": 2.6645352591003757e-15,
+      "sum": 626902.0912922624
+    }
+  }
 }

@@ -1,134 +1,155 @@
-use super::{Dispatch, Layout, Network, outage_flows};
+use super::{Dispatch, Layout, Network};
+use nalgebra::DMatrix;
 
-/// A rank-one update is a sufficient witness only. Return to the elastic LP
-/// for bridges, DC outages, ill-conditioned cases and all violated limits.
+/// One topology at a time. A failed certificate always goes to the elastic LP.
 #[derive(Default)]
 pub(super) struct Screen {
+    topology: Option<Vec<f64>>,
     ids: Vec<usize>,
     angle: Vec<f64>,
     factors: Vec<f64>,
-    flows: Vec<f64>,
+    active_ac: Vec<bool>,
     delta: Vec<f64>,
 }
 
+fn root(parent: &[usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        i = parent[i];
+    }
+    i
+}
+
 impl Screen {
-    pub fn new(n: &Network, d: &Layout, x: &[f64]) -> Self {
-        let mut screen = Self::default();
-        let size = n.buses - 1;
-        let m = n.lines.len();
-        // Bound dense work space. Larger or disconnected grids keep exact LP checks.
-        if !n.n1 || size == 0 || size > 1024 || m > 2048 {
-            return screen;
+    pub fn prepare(&mut self, n: &Network, d: &Layout, x: &[f64]) {
+        let status = &x[..d.candidates.len()];
+        if !n.n1 || self.topology.as_deref() == Some(status) {
+            return;
         }
+        *self = Self::default();
+        self.topology = Some(status.to_vec());
+        let m = n.lines.len();
+        if n.buses > 1025 || m > 2048 {
+            return;
+        }
+        // Each AC component has a null direction, even when joined by DC arcs.
+        let mut parent: Vec<_> = (0..n.buses).collect();
+        self.active_ac = n
+            .lines
+            .iter()
+            .enumerate()
+            .map(|(i, l)| l.b.is_some() && d.active(n, i, x))
+            .collect();
         let ac: Vec<_> = n
             .lines
             .iter()
             .enumerate()
-            .filter_map(|(i, l)| l.b.filter(|_| d.active(n, i, x)).map(|b| (i, l, b)))
+            .filter(|(i, _)| self.active_ac[*i])
             .collect();
-        if ac.len() <= size {
-            return screen;
+        for &(_, l) in &ac {
+            let a = root(&parent, l.from);
+            let b = root(&parent, l.to);
+            parent[a.max(b)] = a.min(b);
         }
-        let mut lower = vec![0.; size * size];
-        for &(_, l, b) in &ac {
-            for (i, j) in [(l.from, l.to), (l.to, l.from)] {
-                if i != 0 {
-                    lower[(i - 1) * size + i - 1] += b;
-                    if j != 0 {
-                        lower[(i - 1) * size + j - 1] -= b;
+        let mut size = 0;
+        let free: Vec<_> = parent
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| {
+                (i != p).then(|| {
+                    size += 1;
+                    size - 1
+                })
+            })
+            .collect();
+        if size == 0 || ac.len() <= size {
+            return;
+        }
+        let mut lap = DMatrix::<f64>::zeros(size, size);
+        let mut rhs = DMatrix::<f64>::zeros(size, ac.len());
+        for (col, &(_, l)) in ac.iter().enumerate() {
+            let b = l.b.unwrap();
+            for (i, j, sign) in [(l.from, l.to, 1.), (l.to, l.from, -1.)] {
+                if let Some(r) = free[i] {
+                    lap[(r, r)] += b;
+                    rhs[(r, col)] = sign;
+                    if let Some(c) = free[j] {
+                        lap[(r, c)] -= b;
                     }
                 }
             }
         }
-        // Ground bus zero and factor the intact weighted Laplacian once.
-        for i in 0..size {
-            for j in 0..=i {
-                let mut a = lower[i * size + j];
-                for k in 0..j {
-                    a -= lower[i * size + k] * lower[j * size + k];
-                }
-                lower[i * size + j] = if i == j {
-                    if a <= 1e-10 * lower[i * size + i] {
-                        return screen;
-                    }
-                    a.sqrt()
-                } else {
-                    a / lower[j * size + j]
-                };
+        let scale = lap.diagonal().max();
+        if let Some(chol) = lap.clone().cholesky().filter(|c| {
+            c.l_dirty()
+                .diagonal()
+                .iter()
+                .all(|&v| v * v > scale * 1e-10)
+        }) {
+            chol.solve_mut(&mut rhs);
+        } else {
+            let qr = lap.col_piv_qr();
+            if qr
+                .r()
+                .diagonal()
+                .iter()
+                .any(|v| v.abs() <= scale * size as f64 * f64::EPSILON)
+                || !qr.solve_mut(&mut rhs)
+            {
+                return;
             }
         }
-        let mut v = vec![0.; n.buses];
-        for &(id, line, b) in &ac {
-            v.fill(0.);
-            if line.from != 0 {
-                v[line.from] = 1.;
-            }
-            if line.to != 0 {
-                v[line.to] = -1.;
-            }
-            for i in 0..size {
-                let mut rhs = v[i + 1];
-                for j in 0..i {
-                    rhs -= lower[i * size + j] * v[j + 1];
-                }
-                v[i + 1] = rhs / lower[i * size + i];
-            }
-            for i in (0..size).rev() {
-                let mut rhs = v[i + 1];
-                for j in i + 1..size {
-                    rhs -= lower[j * size + i] * v[j + 1];
-                }
-                v[i + 1] = rhs / lower[i * size + i];
-            }
-            let denom = 1. - b * (v[line.from] - v[line.to]);
+        for (col, &(id, l)) in ac.iter().enumerate() {
+            let v = |bus: usize| free[bus].map_or(0., |r| rhs[(r, col)]);
+            let denom = 1. - l.b.unwrap() * (v(l.from) - v(l.to));
             if denom <= 1e-8 || !denom.is_finite() {
                 continue;
             }
-            screen.ids.push(id);
-            screen.angle.extend(v.iter().map(|a| a / denom));
-            let start = screen.factors.len();
-            screen.factors.resize(start + m, 0.);
-            for &(k, l, slope) in &ac {
-                screen.factors[start + k] = if k == id {
+            self.ids.push(id);
+            self.angle.extend((0..n.buses).map(|i| v(i) / denom));
+            let start = self.factors.len();
+            self.factors.resize(start + m, 0.);
+            for &(k, edge) in &ac {
+                self.factors[start + k] = if k == id {
                     -1.
                 } else {
-                    slope * (v[l.from] - v[l.to]) / denom
+                    edge.b.unwrap() * (v(edge.from) - v(edge.to)) / denom
                 };
             }
         }
-        screen.flows.resize(screen.factors.len(), 0.);
-        screen.delta.resize(n.buses, 0.);
-        screen
+        self.delta.resize(n.buses, 0.);
     }
 
     pub fn certify(&mut self, n: &Network, base: &Dispatch, passed: &mut [bool]) {
         passed.fill(false);
-        if self.ids.is_empty() {
-            return;
-        }
-        outage_flows(&base.flows, &self.ids, &self.factors, &mut self.flows);
         for (r, &id) in self.ids.iter().enumerate() {
-            let v = &self.angle[r * n.buses..][..n.buses];
             let lost = base.flows[id];
-            if !v
-                .iter()
-                .zip(&base.angles)
-                .all(|(a, t)| (t + lost * a).abs() <= n.angle)
-            {
+            if lost == 0. {
+                continue;
+            }
+            let v = &self.angle[r * n.buses..][..n.buses];
+            let theta = |i: usize| base.angles[i] + lost * v[i];
+            if !(0..n.buses).all(|i| theta(i).abs() <= n.angle) {
                 continue;
             }
             self.delta.fill(0.);
-            let flows = &self.flows[r * n.lines.len()..][..n.lines.len()];
-            let ok = n
-                .lines
-                .iter()
-                .zip(flows)
-                .zip(&base.flows)
-                .all(|((l, &f), old)| {
-                    self.delta[l.from] += f - old;
-                    self.delta[l.to] -= f - old;
-                    f.abs() <= l.mw
-                });
+            let row = &self.factors[r * n.lines.len()..];
+            let ok = n.lines.iter().enumerate().all(|(k, l)| {
+                let old = base.flows[k];
+                let f = old + lost * row[k];
+                if !f.is_finite() || f.abs() > l.mw {
+                    return false;
+                }
+                if k != id && self.active_ac[k] {
+                    let b = l.b.unwrap();
+                    let residual = f - b * (theta(l.from) - theta(l.to));
+                    if !residual.is_finite() || residual.abs() > b * l.shift + 1e-8 {
+                        return false;
+                    }
+                }
+                self.delta[l.from] += f - old;
+                self.delta[l.to] -= f - old;
+                true
+            });
             passed[id] = ok && self.delta.iter().all(|a| a.abs() < 1e-9);
         }
     }

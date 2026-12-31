@@ -1,6 +1,8 @@
 //! Lossless, bounded-angle transmission expansion with corrective security.
+mod profile;
 mod screen;
-use highs::{Col, HighsModelStatus, RowProblem, Sense};
+use highs::{Col, HighsModelStatus, Model, RowProblem, Sense};
+pub use profile::Profile;
 use serde::{Deserialize, Serialize};
 
 const EPS: f64 = 1e-7;
@@ -92,9 +94,11 @@ pub struct Dispatch {
 pub struct Period {
     pub active_candidates: Vec<usize>,
     pub firm_mw: Vec<f64>,
+    pub snapshot_hours: Vec<f64>,
     pub dispatch: Vec<Dispatch>,
     pub outages_checked: usize,
     pub certified_without_lp: usize,
+    pub certified_by_scaling: usize,
 }
 #[derive(Serialize, Debug)]
 pub struct Plan {
@@ -107,6 +111,9 @@ pub struct Plan {
     pub total: f64,
     pub lower_bound: f64,
     pub iterations: usize,
+    pub optimality_cuts: usize,
+    pub feasibility_cuts: usize,
+    pub security_cuts: usize,
 }
 #[derive(Serialize, Debug)]
 pub struct Benefits {
@@ -125,10 +132,20 @@ pub struct Study {
 }
 
 fn positive(x: f64) -> bool {
-    x.is_finite() && x > 0.
+    x > 0. && x < 1e20
 }
 fn nonnegative(x: f64) -> bool {
-    x.is_finite() && x >= 0.
+    (0.0..1e20).contains(&x)
+}
+
+impl Line {
+    fn angle_span(&self, angle: f64) -> f64 {
+        if self.from == 0 || self.to == 0 {
+            angle
+        } else {
+            2. * angle
+        }
+    }
 }
 
 impl Network {
@@ -140,13 +157,21 @@ impl Network {
             if l.from >= self.buses
                 || l.to >= self.buses
                 || l.from == l.to
-                || !positive(l.mw)
+                || !(1e-9 < l.mw && l.mw < 1e15)
                 || !nonnegative(l.shift)
-                || l.b
-                    .is_some_and(|b| !positive(b) || !(2. * self.angle * b).is_finite())
+                || l.b.is_some_and(|b| {
+                    let m = l.angle_span(self.angle) * b;
+                    let shift = b * l.shift;
+                    !(1e-9 < b && b < 1e15 && 1e-9 < m && m < 1e15 && shift < 1e15)
+                })
                 || (l.b.is_none() && l.shift != 0.)
                 || l.cost.as_ref().is_some_and(|c| {
-                    c.len() != self.stages.len() || !c.iter().copied().all(nonnegative)
+                    c.len() != self.stages.len()
+                        || !c.iter().zip(&self.stages).all(|(&v, p)| {
+                            nonnegative(v)
+                                && nonnegative(v * p.discount)
+                                && (v == 0. || v * p.discount > 0.)
+                        })
                 })
                 || l.replaces.is_some_and(|r| {
                     l.cost.is_none()
@@ -175,9 +200,11 @@ impl Network {
         }
         for (s, p) in self.stages.iter().enumerate() {
             if !positive(p.discount)
+                || self.firm.iter().any(|g| !positive(g.rental * p.discount))
                 || p.snapshots.is_empty()
                 || p.snapshots.iter().any(|h| {
                     !positive(h.hours)
+                        || !positive(h.hours * p.discount)
                         || h.load.len() != self.buses
                         || h.available.len() != self.generators.len()
                         || !h.load.iter().chain(&h.available).copied().all(nonnegative)
@@ -218,6 +245,36 @@ impl Network {
     }
 }
 
+impl Snapshot {
+    // With zero minimum output, scaling the entire corrective solution
+    // preserves balance and KVL, and weakens every symmetric limit.
+    fn covered_by(&self, secure: &Self) -> bool {
+        let Some((i, &peak)) = secure
+            .load
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| a.total_cmp(b))
+            .filter(|(_, v)| **v > 0.)
+        else {
+            return false;
+        };
+        let scale = self.load[i] / peak;
+        scale <= 1.
+            && self
+                .load
+                .iter()
+                .zip(&secure.load)
+                .map(|(v, w)| (v - scale * w).abs())
+                .sum::<f64>()
+                <= 1e-10
+            && self
+                .available
+                .iter()
+                .zip(&secure.available)
+                .all(|(v, w)| *v >= scale * w)
+    }
+}
+
 struct Point {
     x: Vec<f64>,
     eta: Vec<f64>,
@@ -228,20 +285,25 @@ struct Recourse {
     dispatch: Option<Dispatch>,
 }
 
-fn solve(p: RowProblem, mip: bool) -> Result<Option<highs::SolvedModel>> {
+fn configure(p: RowProblem, mip: bool) -> Result<Model> {
     let mut m = p
         .try_optimise(Sense::Minimise)
         .map_err(|e| format!("invalid model {e:?}"))?;
     m.make_quiet();
     m.set_option("primal_feasibility_tolerance", 1e-9);
+    m.set_option("dual_feasibility_tolerance", 1e-9);
     if mip {
         m.set_option("mip_rel_gap", 0.);
         m.set_option("mip_abs_gap", 0.);
         m.set_option("mip_feasibility_tolerance", 1e-9);
     }
+    Ok(m)
+}
+
+fn solve(m: Model) -> Result<Option<highs::SolvedModel>> {
     let sol = m.try_solve().map_err(|e| format!("solver failure {e:?}"))?;
     match sol.status() {
-        HighsModelStatus::Optimal => Ok(Some(sol)),
+        HighsModelStatus::Optimal if sol.objective_value().is_finite() => Ok(Some(sol)),
         HighsModelStatus::Infeasible => Ok(None),
         status => Err(format!("unexpected solver status {status:?}")),
     }
@@ -346,7 +408,7 @@ impl Network {
                 p.add_row(..=l.mw * fixed, [(f, sign)].into_iter().chain(terms(-l.mw)));
             }
             if let Some(b) = l.b {
-                let m = 2. * self.angle * b;
+                let m = l.angle_span(self.angle) * b;
                 let shift = b * l.shift;
                 for sign in [-1., 1.] {
                     p.add_row(
@@ -369,7 +431,7 @@ impl Network {
             }
             p.add_row(load..=load, row);
         }
-        let Some(sol) = solve(p, false)? else {
+        let Some(sol) = solve(configure(p, false)?)? else {
             if phase_one {
                 return Err("infeasible elastic dispatch".into());
             }
@@ -377,6 +439,14 @@ impl Network {
         };
         let value = sol.objective_value();
         let y = sol.get_solution();
+        if !y
+            .columns()
+            .iter()
+            .chain(y.dual_rows())
+            .all(|v| v.is_finite())
+        {
+            return Err("nonfinite dispatch solution".into());
+        }
         let read = |cols: &[Col]| cols.iter().map(|&c| y[c]).collect();
         let dispatch = (!phase_one).then(|| Dispatch {
             generation: read(&gen_cols),
@@ -400,16 +470,21 @@ struct Columns {
 }
 
 impl Recourse {
-    fn cut(&self, p: &mut RowProblem, c: &Columns, x: &[f64], eta: Option<Col>) {
+    fn cut(&self, p: &mut Model, c: &Columns, x: &[f64], eta: Option<Col>) -> Result<()> {
         let rhs = self.gradient.iter().zip(x).map(|(g, v)| g * v).sum::<f64>() - self.value;
-        p.add_row(
+        if !nonnegative(rhs.abs()) || self.gradient.iter().any(|v| v.abs() >= 1e15) {
+            return Err("rescale model: cut exceeds solver limits".into());
+        }
+        p.try_add_row(
             ..=rhs,
             c.x.iter()
                 .copied()
                 .zip(self.gradient.iter().copied())
                 .filter(|&(_, g)| g != 0.)
                 .chain(eta.map(|v| (v, -1.))),
-        );
+        )
+        .map_err(|e| format!("invalid Benders cut {e:?}"))?;
+        Ok(())
     }
 }
 
@@ -458,9 +533,13 @@ impl Network {
         self.validate()?;
         let d = Layout::new(self);
         let k = d.candidates.len();
-        let (mut master, cols) = self.master(&d, expand);
+        let (problem, cols) = self.master(&d, expand);
+        let mut master = configure(problem, true)?;
+        let mut screen = screen::Screen::default();
+        let mut passed = vec![false; self.lines.len()];
+        let (mut optimality_cuts, mut feasibility_cuts, mut security_cuts) = (0, 0, 0);
         for iterations in 1..=10000 {
-            let Some(sol) = solve(master.clone(), true)? else {
+            let Some(sol) = solve(master)? else {
                 return Ok(None);
             };
             let y = sol.get_solution();
@@ -474,7 +553,11 @@ impl Network {
                 total: 0.,
                 lower_bound: sol.objective_value(),
                 iterations,
+                optimality_cuts,
+                feasibility_cuts,
+                security_cuts,
             };
+            master = sol.into();
             let before = master.num_rows();
             for (s, (period, c)) in self.stages.iter().zip(&cols).enumerate() {
                 let point = Point {
@@ -489,9 +572,11 @@ impl Network {
                 let mut stage = Period {
                     active_candidates: vec![],
                     firm_mw: x[k..].to_vec(),
-                    dispatch: vec![],
+                    snapshot_hours: period.snapshots.iter().map(|h| h.hours).collect(),
+                    dispatch: Vec::with_capacity(period.snapshots.len()),
                     outages_checked: 0,
                     certified_without_lp: 0,
+                    certified_by_scaling: 0,
                 };
                 for (j, &i) in d.candidates.iter().enumerate() {
                     if x[j] > 0.5 {
@@ -509,16 +594,26 @@ impl Network {
                         .zip(&stage.firm_mw)
                         .map(|(g, v)| g.rental * v)
                         .sum::<f64>();
-                let mut screen = screen::Screen::new(self, &d, x);
-                let mut passed = vec![false; self.lines.len()];
-                for (t, h) in period.snapshots.iter().enumerate() {
+                screen.prepare(self, &d, x);
+                let mut witness: Option<&Snapshot> = None;
+                let active = if self.n1 {
+                    (0..self.lines.len())
+                        .filter(|&i| d.active(self, i, x))
+                        .count()
+                } else {
+                    0
+                };
+                // Load-duration profiles put the peak last. Restore input order below.
+                for (t, h) in period.snapshots.iter().enumerate().rev() {
                     let base = self.operate(&d, h, x, None, false)?;
                     if base.dispatch.is_none() {
-                        base.cut(&mut master, c, x, None);
+                        base.cut(&mut master, c, x, None)?;
+                        feasibility_cuts += 1;
                         continue;
                     }
                     if base.value > point.eta[t] + EPS {
-                        base.cut(&mut master, c, x, Some(c.eta[t]));
+                        base.cut(&mut master, c, x, Some(c.eta[t]))?;
+                        optimality_cuts += 1;
                     }
                     let dispatch = base.dispatch.unwrap();
                     let weight = period.discount * h.hours;
@@ -540,7 +635,12 @@ impl Network {
                                 h.hours * (h.available[j] - dispatch.generation[j]).max(0.);
                         }
                     }
-                    if self.n1 {
+                    if witness.is_some_and(|prior| h.covered_by(prior)) {
+                        stage.outages_checked += active;
+                        stage.certified_without_lp += active;
+                        stage.certified_by_scaling += active;
+                    } else if self.n1 {
+                        let mut secure = true;
                         screen.certify(self, &dispatch, &mut passed);
                         for (i, &flow) in dispatch.flows.iter().enumerate() {
                             if !d.active(self, i, x) {
@@ -553,13 +653,19 @@ impl Network {
                                 continue;
                             }
                             let check = self.operate(&d, h, x, Some(i), true)?;
+                            secure &= check.value <= 1e-9;
                             if check.value > EPS {
-                                check.cut(&mut master, c, x, None);
+                                check.cut(&mut master, c, x, None)?;
+                                security_cuts += 1;
                             }
+                        }
+                        if secure && witness.is_none_or(|prior| prior.covered_by(h)) {
+                            witness = Some(h);
                         }
                     }
                     stage.dispatch.push(dispatch);
                 }
+                stage.dispatch.reverse();
                 plan.stages.push(stage);
             }
             if master.num_rows() == before {
@@ -569,7 +675,12 @@ impl Network {
                     .iter()
                     .flat_map(|p| p.snapshots.iter().map(|h| h.hours * p.discount))
                     .sum::<f64>();
-                if (plan.total - plan.lower_bound).abs() > EPS * (1. + hours + plan.total.abs()) {
+                if !hours.is_finite()
+                    || !plan.total.is_finite()
+                    || !plan.curtailed_mwh.is_finite()
+                    || !plan.nodal_apc.iter().all(|v| v.is_finite())
+                    || (plan.total - plan.lower_bound).abs() > EPS * (1. + hours + plan.total.abs())
+                {
                     return Err("master and dispatch objectives disagree".into());
                 }
                 return Ok(Some(plan));
@@ -577,4 +688,104 @@ impl Network {
         }
         Err("Benders iteration limit".into())
     }
+}
+
+/// Maximum absolute post-outage loading as a fraction of rating, per outage-hour.
+/// Inputs are finite. Base flows are line-major, LODFs and output outage-major.
+/// Each retained outage must be non-islanding, with -1 on its failed line.
+pub fn outage_loading(
+    base: &[f64],
+    outages: &[usize],
+    factors: &[f64],
+    inverse_mw: &[f64],
+    out: &mut [f64],
+) {
+    let n = inverse_mw.len();
+    assert!(n > 0 && !base.is_empty() && base.len().is_multiple_of(n));
+    let hours = base.len() / n;
+    assert_eq!(factors.len(), outages.len() * n);
+    assert_eq!(out.len(), outages.len() * hours);
+    const BLOCK: usize = 512;
+    for start in (0..hours).step_by(BLOCK) {
+        let width = BLOCK.min(hours - start);
+        for ((&id, row), dest) in outages
+            .iter()
+            .zip(factors.chunks_exact(n))
+            .zip(out.chunks_exact_mut(hours))
+        {
+            let lost = &base[id * hours + start..][..width];
+            let peak = &mut dest[start..][..width];
+            let mut lines = base
+                .chunks_exact(hours)
+                .zip(row)
+                .zip(inverse_mw)
+                .enumerate()
+                .filter(|(j, _)| *j != id)
+                .map(|(_, ((flow, &a), &inv))| (&flow[start..][..width], a, inv));
+            // Reduce four lines in registers before touching the output again.
+            peak.fill(0.);
+            while let Some(first) = lines.next() {
+                let group = [Some(first), lines.next(), lines.next(), lines.next()];
+                if let [
+                    Some((x, a, r)),
+                    Some((y, b, s)),
+                    Some((z, c, t)),
+                    Some((w, d, u)),
+                ] = group
+                {
+                    for i in 0..width {
+                        let f = lost[i];
+                        let p = (x[i] + f * a).abs() * r;
+                        let q = (y[i] + f * b).abs() * s;
+                        let h = (z[i] + f * c).abs() * t;
+                        let k = (w[i] + f * d).abs() * u;
+                        peak[i] = peak[i].max(p.max(q).max(h.max(k)));
+                    }
+                } else {
+                    for (flow, coef, inv) in group.into_iter().flatten() {
+                        for i in 0..width {
+                            peak[i] = peak[i].max((flow[i] + lost[i] * coef).abs() * inv);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Split contiguous outage rows across at most `workers` threads.
+pub fn outage_loading_parallel(
+    base: &[f64],
+    outages: &[usize],
+    factors: &[f64],
+    inverse_mw: &[f64],
+    out: &mut [f64],
+    workers: usize,
+) {
+    let n = inverse_mw.len();
+    assert!(workers > 0 && n > 0 && !base.is_empty() && base.len().is_multiple_of(n));
+    let hours = base.len() / n;
+    assert_eq!(factors.len(), outages.len() * n);
+    assert_eq!(out.len(), outages.len() * hours);
+    if workers == 1 || outages.len() <= 1 {
+        return outage_loading(base, outages, factors, inverse_mw, out);
+    }
+    let rows = outages.len().div_ceil(workers);
+    let (first, rest) = out.split_at_mut(rows * hours);
+    std::thread::scope(|scope| {
+        for ((ids, f), dest) in outages[rows..]
+            .chunks(rows)
+            .zip(factors[rows * n..].chunks(rows * n))
+            .zip(rest.chunks_mut(rows * hours))
+        {
+            scope.spawn(move || outage_loading(base, ids, f, inverse_mw, dest));
+        }
+        outage_loading(
+            base,
+            &outages[..rows],
+            &factors[..rows * n],
+            inverse_mw,
+            first,
+        );
+    });
 }
